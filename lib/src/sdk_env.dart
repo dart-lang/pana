@@ -356,8 +356,8 @@ class ToolEnvironment {
         'format',
         '--output=none',
         '--set-exit-if-changed',
+        '.',
       ];
-      params.add(packageDir);
 
       final result = await _sandboxRunner.runSandboxed(
         [..._dartSdk.dartCmd, ...params],

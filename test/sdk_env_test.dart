@@ -139,7 +139,7 @@ environment:
         );
       });
     },
-    skip: Platform.isWindows ? 'The sandbox runner is a shell script.' : false,
+    testOn: '!windows',
   );
   group('stripAndAugmentPubspecYaml', () {
     test(
