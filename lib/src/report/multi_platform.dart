@@ -5,23 +5,42 @@
 import 'dart:io';
 
 import 'package:collection/collection.dart';
+import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
+import '../internal_model.dart';
 import '../model.dart';
 import '../package_context.dart';
 import '../tag/pana_tags.dart';
 import '../tag/tagger.dart';
 import '_common.dart';
 
+const _platformTagPrefix = 'platform:';
+
 Future<ReportSection> multiPlatform(PackageContext context) async {
-  Subsection subsection;
   final flutterPackage = context.pubspec.usesFlutter;
   final analysisResult = await context.staticAnalysis;
-  final analysisCompleted =
-      analysisResult.items != null && !analysisResult.hasError;
   final hasPackageConfig = File(
     p.join(context.packageDir, '.dart_tool', 'package_config.json'),
   ).existsSync();
+  return multiPlatformFromAnalysis(
+    usesFlutter: flutterPackage,
+    analysisResult: analysisResult,
+    hasPackageConfig: hasPackageConfig,
+    basePath: context.packageDir,
+  );
+}
+
+@visibleForTesting
+ReportSection multiPlatformFromAnalysis({
+  required bool usesFlutter,
+  required AnalyzeToolResult analysisResult,
+  required bool hasPackageConfig,
+  required String basePath,
+}) {
+  Subsection subsection;
+  final analysisCompleted =
+      analysisResult.items != null && !analysisResult.hasError;
 
   if (hasPackageConfig && analysisCompleted) {
     final tags = analysisResult.tags;
@@ -39,21 +58,37 @@ Future<ReportSection> multiPlatform(PackageContext context) async {
           .join(', ');
     }
 
+    // Standard platforms with display names and automatic detection.
+    const tagNames = {
+      PanaTags.platformIos: 'iOS',
+      PanaTags.platformAndroid: 'Android',
+      PanaTags.platformWeb: 'Web',
+      PanaTags.platformWindows: 'Windows',
+      PanaTags.platformMacos: 'macOS',
+      PanaTags.platformLinux: 'Linux',
+    };
+    final officialTags = tags.where(tagNames.containsKey).toList();
+    final otherPlatforms = <String>{
+      for (final tag in tags)
+        if (tag.startsWith(_platformTagPrefix) &&
+            tag.length > _platformTagPrefix.length &&
+            !tagNames.containsKey(tag))
+          tag.substring(_platformTagPrefix.length),
+    }.toList();
+
     // Ignore some explanations that may be trivial in the given scope.
     final hasAnySdk = tags.any((tag) => tag.startsWith('sdk:'));
-    final hasAnyPlatform = tags.any((tag) => tag.startsWith('platform:'));
+    final hasAnyPlatform = officialTags.isNotEmpty || otherPlatforms.isNotEmpty;
     final sdkExplanations = hasAnySdk
         ? <Explanation>[]
         : explanations
               .where((e) => e.tag != null && e.tag!.startsWith('sdk:'))
               .whereNot(
                 (e) =>
-                    hasAnyPlatform &&
-                    flutterPackage &&
-                    e.tag == PanaTags.sdkDart,
+                    hasAnyPlatform && usesFlutter && e.tag == PanaTags.sdkDart,
               );
 
-    if (!flutterPackage) {
+    if (!usesFlutter) {
       // We don't want the native-aot runtime to be explained here.
       explanations.removeWhere(
         (explanation) => explanation.tag == Runtime.nativeAot.tag,
@@ -80,18 +115,8 @@ Future<ReportSection> multiPlatform(PackageContext context) async {
         .where((e) => e.tag == PanaTags.isBuiltInKotlin)
         .toList();
 
-    // Scoring and the report only takes these platforms into account.
-    final tagNames = const {
-      PanaTags.platformIos: 'iOS',
-      PanaTags.platformAndroid: 'Android',
-      PanaTags.platformWeb: 'Web',
-      PanaTags.platformWindows: 'Windows',
-      PanaTags.platformMacos: 'macOS',
-      PanaTags.platformLinux: 'Linux',
-    };
-    final officialTags = tags.where(tagNames.containsKey).toList();
     final platformExplanations = explanations.where(
-      (e) => e.tag == null || e.tag!.startsWith('platform:'),
+      (e) => e.tag == null || e.tag!.startsWith(_platformTagPrefix),
     );
     final officialExplanations = platformExplanations.where(
       (e) =>
@@ -105,8 +130,8 @@ Future<ReportSection> multiPlatform(PackageContext context) async {
         ...sdkExplanations.map(explanationToIssue),
         RawParagraph(''), // force empty line in markdown
       ],
-      for (final tag in officialTags.where((e) => e.startsWith('platform')))
-        RawParagraph('* ✓ ${tagNames[tag]}'),
+      for (final tag in officialTags) RawParagraph('* ✓ ${tagNames[tag]}'),
+      for (final platform in otherPlatforms) RawParagraph('* ✓ $platform'),
       if (officialExplanations.isNotEmpty) ...[
         RawParagraph('\nThese platforms are not supported:\n'),
         ...officialExplanations.map(explanationToIssue),
@@ -171,7 +196,7 @@ Future<ReportSection> multiPlatform(PackageContext context) async {
     final int score;
     final ReportStatus status;
 
-    if (officialTags.where((tag) => tag.startsWith('platform:')).isEmpty) {
+    if (!hasAnyPlatform) {
       // No platforms supported
       score = 0;
       status = ReportStatus.failed;
@@ -186,9 +211,26 @@ Future<ReportSection> multiPlatform(PackageContext context) async {
     }
 
     final platforms = platformList(tags, tagNames);
-    final description =
-        'Supports ${officialTags.length} of '
-        '${tagNames.length} possible platforms ($platforms)';
+    final String description;
+    if (otherPlatforms.isEmpty) {
+      description =
+          'Supports ${officialTags.length} of '
+          '${tagNames.length} possible platforms ($platforms)';
+    } else {
+      final otherPlatformsText = otherPlatforms.map((p) => '**$p**').join(', ');
+      if (officialTags.isEmpty) {
+        final platformWord = otherPlatforms.length == 1
+            ? 'platform'
+            : 'platforms';
+        description =
+            'Supports ${otherPlatforms.length} $platformWord ($otherPlatformsText)';
+      } else {
+        description =
+            'Supports ${officialTags.length} of '
+            '${tagNames.length} possible platforms ($platforms) '
+            'and $otherPlatformsText';
+      }
+    }
     subsection = Subsection(description, paragraphs, score, 20, status);
   } else {
     final toolErrorMessage = analysisResult.toolError?.message;
@@ -198,7 +240,7 @@ Future<ReportSection> multiPlatform(PackageContext context) async {
         Issue(
           'Could not determine supported platforms as package resolution failed.',
           suggestion:
-              'Run `${flutterPackage ? 'flutter' : 'dart'} pub get` for more information.',
+              'Run `${usesFlutter ? 'flutter' : 'dart'} pub get` for more information.',
         ),
         if (toolErrorMessage != null)
           RawParagraph('```\n$toolErrorMessage\n```\n'),
@@ -213,7 +255,7 @@ Future<ReportSection> multiPlatform(PackageContext context) async {
     id: ReportSectionId.platform,
     title: 'Platform support',
     maxPoints: 20,
-    basePath: context.packageDir,
+    basePath: basePath,
     subsections: [subsection],
     maxIssues: 20,
   );
