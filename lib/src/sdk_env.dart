@@ -227,7 +227,7 @@ class ToolEnvironment {
       }
       final subdir = Directory(
         downloadDir,
-      ).listSync().whereType<Directory>().single;
+      ).listSync(followLinks: false).whereType<Directory>().single;
       await subdir.rename(targetDir.path);
     });
   }
@@ -239,35 +239,83 @@ class ToolEnvironment {
     final analysisOptionsFile = File(
       p.join(packageDir, 'analysis_options.yaml'),
     );
-    final isLink =
-        await FileSystemEntity.type(
-          analysisOptionsFile.path,
-          followLinks: false,
-        ) ==
-        FileSystemEntityType.link;
+    final initialType = await FileSystemEntity.type(
+      analysisOptionsFile.path,
+      followLinks: false,
+    );
     String? originalOptions;
-    if (!isLink && await analysisOptionsFile.exists()) {
-      originalOptions = await analysisOptionsFile.readAsString();
+    switch (initialType) {
+      case FileSystemEntityType.file:
+        originalOptions = await analysisOptionsFile.readAsString();
+      case FileSystemEntityType.link:
+      case FileSystemEntityType.notFound:
+        break;
+      default:
+        throw FileSystemException(
+          'Expected regular file, found $initialType.',
+          analysisOptionsFile.path,
+        );
     }
     final rawOptionsContent = await getDefaultAnalysisOptionsYaml();
     final customOptionsContent = updatePassthroughOptions(
       original: originalOptions,
       custom: rawOptionsContent,
     );
-    if (isLink) {
+    if (initialType == FileSystemEntityType.link) {
       await Link(analysisOptionsFile.path).delete();
     }
+    if (initialType != FileSystemEntityType.file) {
+      await analysisOptionsFile.create(exclusive: true);
+    }
+    var completed = false;
     try {
       await analysisOptionsFile.writeAsString(customOptionsContent);
-      return await fn();
+      final result = await fn();
+      completed = true;
+      return result;
     } finally {
-      if (originalOptions == null) {
-        if (await analysisOptionsFile.exists()) {
-          await analysisOptionsFile.delete();
+      await _restoreAnalysisOptions(
+        analysisOptionsFile,
+        originalOptions,
+        throwOnUnexpectedType: completed,
+      );
+    }
+  }
+
+  Future<void> _restoreAnalysisOptions(
+    File analysisOptionsFile,
+    String? originalOptions, {
+    required bool throwOnUnexpectedType,
+  }) async {
+    final currentType = await FileSystemEntity.type(
+      analysisOptionsFile.path,
+      followLinks: false,
+    );
+    switch (currentType) {
+      case FileSystemEntityType.link:
+        await Link(analysisOptionsFile.path).delete();
+        if (originalOptions != null) {
+          await analysisOptionsFile.create(exclusive: true);
+          await analysisOptionsFile.writeAsString(originalOptions);
         }
-      } else {
-        await analysisOptionsFile.writeAsString(originalOptions);
-      }
+      case FileSystemEntityType.file:
+        if (originalOptions == null) {
+          await analysisOptionsFile.delete();
+        } else {
+          await analysisOptionsFile.writeAsString(originalOptions);
+        }
+      case FileSystemEntityType.notFound:
+        if (originalOptions != null) {
+          await analysisOptionsFile.create(exclusive: true);
+          await analysisOptionsFile.writeAsString(originalOptions);
+        }
+      default:
+        if (throwOnUnexpectedType) {
+          throw FileSystemException(
+            'Expected regular file, found $currentType.',
+            analysisOptionsFile.path,
+          );
+        }
     }
   }
 
@@ -618,23 +666,30 @@ class ToolEnvironment {
       stripAllDevDependencies: stripAllDevDependencies,
     );
 
-    // Create a backup of the pubspec_overrides.yaml file.
-    final pubspecOverridesFile = File(
-      p.join(packageDir, 'pubspec_overrides.yaml'),
+    // Create a backup of the pubspec_overrides.yaml entry without following
+    // symlinks so dangling links are also moved aside and restored.
+    final pubspecOverridesPath = p.join(packageDir, 'pubspec_overrides.yaml');
+    final pubspecOverridesType = await FileSystemEntity.type(
+      pubspecOverridesPath,
+      followLinks: false,
     );
-    File? pubspecOverridesBackup;
-    if (await pubspecOverridesFile.exists()) {
-      final path = p.join(
-        packageDir,
-        'pana-${now.millisecondsSinceEpoch}-pubspec_overrides.yaml',
-      );
-      pubspecOverridesBackup = await pubspecOverridesFile.rename(path);
-    }
-
+    FileSystemEntity? pubspecOverridesBackup;
     try {
+      if (pubspecOverridesType != FileSystemEntityType.notFound) {
+        final backupPath = p.join(
+          packageDir,
+          'pana-${now.millisecondsSinceEpoch}-pubspec_overrides.yaml',
+        );
+        final entity = switch (pubspecOverridesType) {
+          FileSystemEntityType.link => Link(pubspecOverridesPath),
+          FileSystemEntityType.directory => Directory(pubspecOverridesPath),
+          _ => File(pubspecOverridesPath),
+        };
+        pubspecOverridesBackup = await entity.rename(backupPath);
+      }
       return await fn();
     } finally {
-      await pubspecOverridesBackup?.rename(pubspecOverridesFile.path);
+      await pubspecOverridesBackup?.rename(pubspecOverridesPath);
       await pubspecBackup.rename(p.join(packageDir, 'pubspec.yaml'));
     }
   }
@@ -659,6 +714,16 @@ class ToolEnvironment {
     );
 
     final pubspec = File(p.join(packageDir, 'pubspec.yaml'));
+    final pubspecType = await FileSystemEntity.type(
+      pubspec.path,
+      followLinks: false,
+    );
+    if (pubspecType != FileSystemEntityType.file) {
+      throw FileSystemException(
+        'Expected regular file, found $pubspecType.',
+        pubspec.path,
+      );
+    }
     final original = await pubspec.readAsString();
     final parsed = yamlToJson(original) ?? <String, dynamic>{};
     final oldDevDependencies = parsed.remove('dev_dependencies');
@@ -688,6 +753,7 @@ class ToolEnvironment {
     parsed.remove('resolution');
 
     await pubspec.rename(backup.path);
+    await pubspec.create(exclusive: true);
     await pubspec.writeAsString(json.encode(parsed));
 
     return backup;

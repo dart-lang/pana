@@ -9,20 +9,43 @@ import 'package:path/path.dart' as p;
 
 import '../utils.dart' show yamlToJson;
 
+/// Writes a normalized `dartdoc_options.yaml` in [packageDir] without reading
+/// or writing through symlinks.
+///
+/// Replaces an existing symlink with a regular file containing the default
+/// options. Throws a [FileSystemException] if `dartdoc_options.yaml` exists as
+/// something other than a regular file or symlink.
 Future<void> normalizeDartdocOptionsYaml(String packageDir) async {
   final optionsFile = File(p.join(packageDir, 'dartdoc_options.yaml'));
+  final entityType = await FileSystemEntity.type(
+    optionsFile.path,
+    followLinks: false,
+  );
   Map<String, dynamic>? originalContent;
-  try {
-    originalContent = yamlToJson(await optionsFile.readAsString());
-  } on IOException {
-    // pass, ignore missing file
-  } on FormatException {
-    // pass, ignore broken file
+  switch (entityType) {
+    case FileSystemEntityType.file:
+      try {
+        originalContent = yamlToJson(await optionsFile.readAsString());
+      } on IOException {
+        // pass, ignore unreadable file
+      } on FormatException {
+        // pass, ignore broken file
+      }
+    case FileSystemEntityType.link:
+    case FileSystemEntityType.notFound:
+      break;
+    default:
+      throw FileSystemException(
+        'Expected regular file, found $entityType.',
+        optionsFile.path,
+      );
   }
   final updatedContent = _customizeDartdocOptions(originalContent);
-  if (await FileSystemEntity.type(optionsFile.path, followLinks: false) ==
-      FileSystemEntityType.link) {
+  if (entityType == FileSystemEntityType.link) {
     await Link(optionsFile.path).delete();
+  }
+  if (entityType != FileSystemEntityType.file) {
+    await optionsFile.create(exclusive: true);
   }
   await optionsFile.writeAsString(json.encode(updatedContent));
 }

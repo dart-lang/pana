@@ -16,17 +16,42 @@ import 'pub_dartdoc_data.dart';
 final _dartdocSubsectionHeadline =
     '20% or more of the public API has dartdoc comments';
 
+/// Parses `index.json` in [dartdocOutputDir] and writes `pub-data.json`.
+///
+/// Throws a [FileSystemException] if `index.json` is not a regular file or if
+/// `pub-data.json` exists as anything other than a regular file, without
+/// following symlinks.
 Future<PubDartdocData> generateAndSavePubDataJson(
   String dartdocOutputDir,
 ) async {
-  final content = await File(
-    p.join(dartdocOutputDir, 'index.json'),
-  ).readAsString();
+  final indexPath = p.join(dartdocOutputDir, 'index.json');
+  final indexType = await FileSystemEntity.type(indexPath, followLinks: false);
+  if (indexType != FileSystemEntityType.file) {
+    throw FileSystemException(
+      'Expected regular file, found $indexType.',
+      indexPath,
+    );
+  }
+  final content = await File(indexPath).readAsString();
   final index = DartdocIndex.parseJsonText(content);
   final data = dataFromDartdocIndex(index);
-  await File(
-    p.join(dartdocOutputDir, 'pub-data.json'),
-  ).writeAsString(json.encode(data.toJson()));
+  final pubDataPath = p.join(dartdocOutputDir, 'pub-data.json');
+  final pubDataType = await FileSystemEntity.type(
+    pubDataPath,
+    followLinks: false,
+  );
+  if (pubDataType != FileSystemEntityType.notFound &&
+      pubDataType != FileSystemEntityType.file) {
+    throw FileSystemException(
+      'Expected regular file or missing path, found $pubDataType.',
+      pubDataPath,
+    );
+  }
+  final pubDataFile = File(pubDataPath);
+  if (pubDataType == FileSystemEntityType.notFound) {
+    await pubDataFile.create(exclusive: true);
+  }
+  await pubDataFile.writeAsString(json.encode(data.toJson()));
   return data;
 }
 
