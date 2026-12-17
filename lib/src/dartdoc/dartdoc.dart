@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 
 import '../model.dart';
 import '../report/_common.dart';
+import '../utils.dart';
 import 'dartdoc_index.dart';
 import 'index_to_pubdata.dart';
 import 'pub_dartdoc_data.dart';
@@ -24,34 +25,13 @@ final _dartdocSubsectionHeadline =
 Future<PubDartdocData> generateAndSavePubDataJson(
   String dartdocOutputDir,
 ) async {
-  final indexPath = p.join(dartdocOutputDir, 'index.json');
-  final indexType = await FileSystemEntity.type(indexPath, followLinks: false);
-  if (indexType != FileSystemEntityType.file) {
-    throw FileSystemException(
-      'Expected regular file, found $indexType.',
-      indexPath,
-    );
-  }
-  final content = await File(indexPath).readAsString();
+  final content = await readRegularFile(p.join(dartdocOutputDir, 'index.json'));
   final index = DartdocIndex.parseJsonText(content);
   final data = dataFromDartdocIndex(index);
-  final pubDataPath = p.join(dartdocOutputDir, 'pub-data.json');
-  final pubDataType = await FileSystemEntity.type(
-    pubDataPath,
-    followLinks: false,
+  await writeRegularFile(
+    p.join(dartdocOutputDir, 'pub-data.json'),
+    json.encode(data.toJson()),
   );
-  if (pubDataType != FileSystemEntityType.notFound &&
-      pubDataType != FileSystemEntityType.file) {
-    throw FileSystemException(
-      'Expected regular file or missing path, found $pubDataType.',
-      pubDataPath,
-    );
-  }
-  final pubDataFile = File(pubDataPath);
-  if (pubDataType == FileSystemEntityType.notFound) {
-    await pubDataFile.create(exclusive: true);
-  }
-  await pubDataFile.writeAsString(json.encode(data.toJson()));
   return data;
 }
 
