@@ -205,5 +205,201 @@ resolution: workspace
         });
       },
     );
+
+    test('rejects symlinked and dangling pubspec.yaml', () async {
+      final toolEnv = await ToolEnvironment.create();
+      await withTempDir((dir) async {
+        await withTempDir((outsideDir) async {
+          const outsideContent = '''
+name: outside_pkg
+version: 1.0.0
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+''';
+          final outsideTarget = File(p.join(outsideDir, 'pubspec.yaml'));
+          await outsideTarget.writeAsString(outsideContent);
+          final link = Link(p.join(dir, 'pubspec.yaml'));
+          await link.create(outsideTarget.path);
+
+          await expectLater(
+            toolEnv.stripAndAugmentPubspecYaml(dir),
+            throwsA(isA<FileSystemException>()),
+          );
+          expect(await outsideTarget.readAsString(), outsideContent);
+          expect(
+            await FileSystemEntity.type(link.path, followLinks: false),
+            FileSystemEntityType.link,
+          );
+
+          await link.delete();
+          final danglingTarget = p.join(outsideDir, 'missing.yaml');
+          await link.create(danglingTarget);
+
+          await expectLater(
+            toolEnv.stripAndAugmentPubspecYaml(dir),
+            throwsA(isA<FileSystemException>()),
+          );
+          expect(
+            await FileSystemEntity.type(danglingTarget, followLinks: false),
+            FileSystemEntityType.notFound,
+          );
+        });
+      });
+    });
+
+    test('rejects FIFO pubspec.yaml without blocking', () async {
+      final toolEnv = await ToolEnvironment.create();
+      await withTempDir((dir) async {
+        final fifoPath = p.join(dir, 'pubspec.yaml');
+        final result = await Process.run('mkfifo', [fifoPath]);
+        expect(result.exitCode, 0);
+
+        await expectLater(
+          toolEnv.stripAndAugmentPubspecYaml(dir),
+          throwsA(isA<FileSystemException>()),
+        );
+      });
+    }, testOn: '!windows');
   });
+
+  group('symlink handling in ToolEnvironment', () {
+    String createTestPackage(String rootDir) {
+      final packageDir = p.join(rootDir, 'test_pkg');
+      Directory(p.join(packageDir, 'lib')).createSync(recursive: true);
+      File(p.join(packageDir, 'pubspec.yaml')).writeAsStringSync(
+        "name: test_pkg\nversion: 1.0.0\nenvironment:\n  sdk: '>=3.0.0 <4.0.0'\n",
+      );
+      File(
+        p.join(packageDir, 'lib', 'test_pkg.dart'),
+      ).writeAsStringSync('void main() {}\n');
+      return packageDir;
+    }
+
+    Future<ToolEnvironment> createRunnerEnv(String dir, String script) async {
+      final runner = File(p.join(dir, 'sandbox_runner.sh'))
+        ..writeAsStringSync('#!/bin/sh\n$script');
+      await Process.run('chmod', ['+x', runner.path]);
+      return ToolEnvironment.create(sandboxRunner: runner.path);
+    }
+
+    Future<ToolEnvironment> createPostFormatEnv(
+      String dir,
+      String postFormatCommand,
+    ) => createRunnerEnv(
+      dir,
+      '"\$@"\nrc=\$?\ncase "\$*" in *" format "*) $postFormatCommand ;; esac\nexit \$rc\n',
+    );
+
+    FileSystemEntityType entryType(String path) =>
+        FileSystemEntity.typeSync(path, followLinks: false);
+
+    test(
+      'filesNeedingFormat does not follow symlink replacing analysis_options.yaml on restore',
+      () async {
+        await withTempDir((dir) async {
+          final packageDir = createTestPackage(dir);
+          final outsideDir = Directory(p.join(dir, 'outside'))..createSync();
+          const originalOptions = 'linter:\n  rules: []\n';
+          final optionsPath = p.join(packageDir, 'analysis_options.yaml');
+          File(optionsPath).writeAsStringSync(originalOptions);
+
+          final existingTarget = File(p.join(outsideDir.path, 'existing.yaml'))
+            ..writeAsStringSync('keep\n');
+          final danglingTarget = p.join(outsideDir.path, 'dangling.yaml');
+          final targetFile = File(p.join(dir, 'link_target.txt'));
+          final toolEnv = await createPostFormatEnv(
+            dir,
+            'rm -f "$optionsPath" && ln -s "\$(cat "${targetFile.path}")" "$optionsPath"',
+          );
+
+          for (final target in [existingTarget.path, danglingTarget]) {
+            targetFile.writeAsStringSync(target);
+            await toolEnv.filesNeedingFormat(packageDir, false);
+            expect(entryType(optionsPath), FileSystemEntityType.file);
+            expect(await File(optionsPath).readAsString(), originalOptions);
+          }
+          expect(await existingTarget.readAsString(), 'keep\n');
+          expect(entryType(danglingTarget), FileSystemEntityType.notFound);
+        });
+      },
+    );
+
+    test(
+      'filesNeedingFormat removes dangling symlink left when analysis_options.yaml was absent',
+      () async {
+        await withTempDir((dir) async {
+          final packageDir = createTestPackage(dir);
+          final optionsPath = p.join(packageDir, 'analysis_options.yaml');
+          final danglingTarget = p.join(dir, 'dangling.yaml');
+          final toolEnv = await createPostFormatEnv(
+            dir,
+            'rm -f "$optionsPath" && ln -s "$danglingTarget" "$optionsPath"',
+          );
+
+          await toolEnv.filesNeedingFormat(packageDir, false);
+          expect(entryType(optionsPath), FileSystemEntityType.notFound);
+          expect(entryType(danglingTarget), FileSystemEntityType.notFound);
+        });
+      },
+    );
+
+    test(
+      'filesNeedingFormat rejects FIFO analysis_options.yaml initially and on restore',
+      () async {
+        await withTempDir((dir) async {
+          final packageDir = createTestPackage(dir);
+          final optionsPath = p.join(packageDir, 'analysis_options.yaml');
+          expect((await Process.run('mkfifo', [optionsPath])).exitCode, 0);
+          final toolEnv = await createPostFormatEnv(
+            dir,
+            'rm -f "$optionsPath" && mkfifo "$optionsPath"',
+          );
+
+          await expectLater(
+            toolEnv.filesNeedingFormat(packageDir, false),
+            throwsA(isA<FileSystemException>()),
+          );
+
+          await File(optionsPath).delete();
+          await File(optionsPath).writeAsString('linter:\n  rules: []\n');
+          await expectLater(
+            toolEnv.filesNeedingFormat(packageDir, false),
+            throwsA(isA<FileSystemException>()),
+          );
+        });
+      },
+    );
+
+    test(
+      'runPub moves aside and restores dangling symlink pubspec_overrides.yaml',
+      () async {
+        await withTempDir((dir) async {
+          final packageDir = createTestPackage(dir);
+          final overridesPath = p.join(packageDir, 'pubspec_overrides.yaml');
+          final danglingTarget = p.join(dir, 'missing_overrides.yaml');
+          await Link(overridesPath).create(danglingTarget);
+
+          final seenFile = File(p.join(dir, 'seen.txt'));
+          final toolEnv = await createRunnerEnv(
+            dir,
+            'case "\$*" in\n'
+            '  *" pub get "*)\n'
+            '    if [ -L "$overridesPath" ] || [ -e "$overridesPath" ]; then\n'
+            '      echo present > "${seenFile.path}"\n'
+            '    else\n'
+            '      echo absent > "${seenFile.path}"\n'
+            '    fi\n'
+            '    exit 0 ;;\n'
+            'esac\n'
+            'exec "\$@"\n',
+          );
+          await toolEnv.runPub(packageDir, usesFlutter: false, command: 'get');
+
+          expect(seenFile.readAsStringSync().trim(), 'absent');
+          expect(entryType(overridesPath), FileSystemEntityType.link);
+          expect(await Link(overridesPath).target(), danglingTarget);
+        });
+      },
+    );
+  }, testOn: '!windows');
 }
