@@ -127,6 +127,21 @@ dartdoc:
       },
     );
 
+    test('replaces regular file with invalid UTF-8 using defaults', () async {
+      await withTempDir((dir) async {
+        final file = File(p.join(dir, 'dartdoc_options.yaml'));
+        await file.writeAsBytes([0xff, 0xfe, 0x00]);
+
+        await normalizeDartdocOptionsYaml(dir);
+
+        final content =
+            json.decode(await file.readAsString()) as Map<String, dynamic>;
+        expect(content, {
+          'dartdoc': {'showUndocumentedCategories': true},
+        });
+      });
+    });
+
     test('rejects directory at dartdoc_options.yaml', () async {
       await withTempDir((dir) async {
         await Directory(p.join(dir, 'dartdoc_options.yaml')).create();
