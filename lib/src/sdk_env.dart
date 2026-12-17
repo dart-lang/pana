@@ -243,13 +243,13 @@ class ToolEnvironment {
       original: originalOptions,
       custom: rawOptionsContent,
     );
-    await writeRegularFile(
-      optionsPath,
-      customOptionsContent,
-      replaceLink: true,
-    );
     var completed = false;
     try {
+      await writeRegularFile(
+        optionsPath,
+        customOptionsContent,
+        replaceLink: true,
+      );
       final result = await fn();
       completed = true;
       return result;
@@ -496,9 +496,11 @@ class ToolEnvironment {
         );
       } else {
         final outdated = Outdated.fromJson(result.parseJson());
-        final lockFile = File(p.join(packageDir, 'pubspec.lock'));
         final lockContent =
-            yamlToJson(await lockFile.readAsString()) ?? const {};
+            yamlToJson(
+              await readRegularFile(p.join(packageDir, 'pubspec.lock')),
+            ) ??
+            const {};
         final lockPackages = lockContent['packages'];
         if (lockPackages is! Map<String, dynamic>) {
           throw ToolException(
