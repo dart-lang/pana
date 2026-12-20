@@ -344,3 +344,69 @@ bool isAnalysisTarget(String path) {
   final parts = p.split(path);
   return parts.isNotEmpty && _binOrLibSet.contains(parts.first);
 }
+
+/// Reads [path] as a string without following symlinks.
+///
+/// Throws a [FileSystemException] if [path] is not a regular file.
+Future<String> readRegularFile(String path) async {
+  final type = await FileSystemEntity.type(path, followLinks: false);
+  if (type != FileSystemEntityType.file) {
+    throw FileSystemException('Expected regular file, found $type.', path);
+  }
+  return await File(path).readAsString();
+}
+
+/// Reads [path] as a string if it is a regular file, or returns `null` if it is
+/// missing or a symlink.
+///
+/// Throws a [FileSystemException] if [path] is any other entry type.
+Future<String?> readRegularFileOrNull(String path) async {
+  final type = await FileSystemEntity.type(path, followLinks: false);
+  return switch (type) {
+    FileSystemEntityType.file => await File(path).readAsString(),
+    FileSystemEntityType.link || FileSystemEntityType.notFound => null,
+    _ => throw FileSystemException('Expected regular file, found $type.', path),
+  };
+}
+
+/// Writes [content] to [path] as a regular file without following symlinks.
+///
+/// When [replaceLink] is `true`, an existing symlink at [path] is deleted
+/// before creating a new regular file. Throws a [FileSystemException] if [path]
+/// is any other non-regular entry, or a symlink when [replaceLink] is `false`.
+Future<void> writeRegularFile(
+  String path,
+  String content, {
+  bool replaceLink = false,
+}) async {
+  final type = await FileSystemEntity.type(path, followLinks: false);
+  if (type == FileSystemEntityType.link && replaceLink) {
+    await Link(path).delete();
+  } else if (type != FileSystemEntityType.file &&
+      type != FileSystemEntityType.notFound) {
+    throw FileSystemException('Expected regular file, found $type.', path);
+  }
+  final file = File(path);
+  if (type != FileSystemEntityType.file) {
+    await file.create(exclusive: true);
+  }
+  await file.writeAsString(content);
+}
+
+/// Deletes a regular file or symlink at [path] without following symlinks.
+///
+/// Does nothing if [path] does not exist. Throws a [FileSystemException] if
+/// [path] is any other entry type.
+Future<void> deleteFileOrLink(String path) async {
+  final type = await FileSystemEntity.type(path, followLinks: false);
+  switch (type) {
+    case FileSystemEntityType.file:
+      await File(path).delete();
+    case FileSystemEntityType.link:
+      await Link(path).delete();
+    case FileSystemEntityType.notFound:
+      return;
+    default:
+      throw FileSystemException('Expected regular file, found $type.', path);
+  }
+}
