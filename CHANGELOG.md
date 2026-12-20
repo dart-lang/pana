@@ -1,3 +1,9 @@
+## 0.23.21-wip
+
+- Export `detectLicense` and its `Result` from `package:pana/pana.dart`, so a
+  caller can detect the licenses in a text without importing
+  `package:pana/src/license_detection/license_detector.dart`.
+
 ## 0.23.20
 
 - Avoid following symlinks or opening non-regular files when handling dartdoc output and temporary package metadata edits.

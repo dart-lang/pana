@@ -3,6 +3,8 @@
 // BSD-style license that can be found in the LICENSE file.
 
 export 'src/download_utils.dart';
+export 'src/license_detection/license_detector.dart'
+    show Result, detectLicense;
 export 'src/maintenance.dart' show exampleFileCandidates;
 export 'src/model.dart';
 export 'src/package_analyzer.dart';
