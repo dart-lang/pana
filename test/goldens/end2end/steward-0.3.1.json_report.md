@@ -16,9 +16,9 @@ Detected license: `MIT`.
 ### [*] 10/10 points: Package has an example
 
 
-## 20/20 Platform support
+## 10/20 Platform support
 
-### [*] 20/20 points: Supports 3 of 6 possible platforms (iOS, Android, Web, **Windows**, **macOS**, **Linux**)
+### [~] 10/20 points: Supports 3 of 6 possible platforms (iOS, Android, Web, **Windows**, **macOS**, **Linux**)
 
 * ✓ Windows
 
@@ -66,6 +66,25 @@ Because:
 * `package:steward/config/config_reader.dart` that imports:
 * `dart:io`
 </details>
+
+
+Native AOT compatibility:
+
+<details>
+<summary>
+Package not compatible with runtime native-aot
+</summary>
+
+Because:
+* `package:steward/steward.dart` that imports:
+* `package:steward/app/app.dart` that imports:
+* `package:steward/router/router.dart` that imports:
+* `package:steward/controllers/route_utils.dart` that imports:
+* `dart:mirrors`
+</details>
+
+
+**Note:** This package is not compatible with native AOT (for example due to `dart:mirrors`), resulting in a partial score. Dart 4.0 removes `dart:mirrors`. See https://dart.dev/resources/dart-4-migration#dart-mirrors and https://github.com/dart-lang/sdk/issues/44489 for details.
 
 
 ## 40/50 Pass static analysis
