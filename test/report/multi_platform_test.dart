@@ -5,6 +5,7 @@
 import 'package:pana/pana.dart';
 import 'package:pana/src/package_context.dart';
 import 'package:pana/src/report/multi_platform.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:test_descriptor/test_descriptor.dart' as d;
 
@@ -132,7 +133,7 @@ Object system() => currentMirrorSystem();
             sharedContext: SharedAnalysisContext(
               toolEnvironment: await ToolEnvironment.create(),
             ),
-            packageDir: '${descriptor.io.path}/my_package',
+            packageDir: p.join(descriptor.io.path, 'my_package'),
           ),
         );
 
@@ -190,7 +191,7 @@ Object run() => system();
             sharedContext: SharedAnalysisContext(
               toolEnvironment: await ToolEnvironment.create(),
             ),
-            packageDir: '${descriptor.io.path}/my_package',
+            packageDir: p.join(descriptor.io.path, 'my_package'),
           ),
         );
 
@@ -227,7 +228,45 @@ bool get isLinux => Platform.isLinux;
             sharedContext: SharedAnalysisContext(
               toolEnvironment: await ToolEnvironment.create(),
             ),
-            packageDir: '${descriptor.io.path}/my_package',
+            packageDir: p.join(descriptor.io.path, 'my_package'),
+          ),
+        );
+
+        expect(reportSection.grantedPoints, 20);
+        expect(reportSection.status, ReportStatus.passed);
+        expect(
+          reportSection.summary,
+          isNot(contains('Native AOT compatibility:')),
+        );
+        expect(reportSection.summary, isNot(contains('dart:mirrors')));
+      },
+    );
+
+    test(
+      'Full score and no mirrors warning for web-only WASM package',
+      () async {
+        final descriptor = d.dir('cache', [
+          packageWithPathDeps(
+            'my_package',
+            sdkConstraint: '^3.3.0',
+            lib: [
+              d.file('my_package.dart', '''
+import 'dart:js_interop';
+
+@JS()
+external String get greeting;
+'''),
+            ],
+          ),
+        ]);
+        await descriptor.create();
+
+        final reportSection = await multiPlatform(
+          PackageContext(
+            sharedContext: SharedAnalysisContext(
+              toolEnvironment: await ToolEnvironment.create(),
+            ),
+            packageDir: p.join(descriptor.io.path, 'my_package'),
           ),
         );
 

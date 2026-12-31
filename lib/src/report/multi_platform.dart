@@ -57,12 +57,13 @@ Future<ReportSection> multiPlatform(PackageContext context) async {
     final hasNativeJit = tags.contains(PanaTags.runtimeNativeJit);
     final hasNativeAot = tags.contains(PanaTags.runtimeNativeAot);
     final isNativeJitOnly = hasNativeJit && !hasNativeAot;
-    final nativeAotExplanations = explanations
-        .where((e) => e.tag == Runtime.nativeAot.tag)
-        .toList();
+    final nativeAotExplanations = isNativeJitOnly
+        ? explanations.where((e) => e.tag == PanaTags.runtimeNativeAot).toList()
+        : const <Explanation>[];
 
     if (!flutterPackage) {
-      // We don't want the native-aot runtime to be explained here.
+      // Omit native-aot from generic platform/trust explanations; JIT-only
+      // packages surface nativeAotExplanations separately below.
       explanations.removeWhere(
         (explanation) => explanation.tag == Runtime.nativeAot.tag,
       );
@@ -174,7 +175,7 @@ Future<ReportSection> multiPlatform(PackageContext context) async {
         ],
       ],
       // Native AOT (dart:mirrors)
-      if (isNativeJitOnly) ...[
+      if (isNativeJitOnly && officialTags.isNotEmpty) ...[
         if (nativeAotExplanations.isNotEmpty) ...[
           RawParagraph('\nNative AOT compatibility:'),
           ...nativeAotExplanations.map(explanationToIssue),
