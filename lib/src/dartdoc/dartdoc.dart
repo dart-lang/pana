@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 
 import '../model.dart';
 import '../report/_common.dart';
+import '../utils.dart';
 import 'dartdoc_index.dart';
 import 'index_to_pubdata.dart';
 import 'pub_dartdoc_data.dart';
@@ -16,17 +17,21 @@ import 'pub_dartdoc_data.dart';
 final _dartdocSubsectionHeadline =
     '20% or more of the public API has dartdoc comments';
 
+/// Parses `index.json` in [dartdocOutputDir] and writes `pub-data.json`.
+///
+/// Throws a [FileSystemException] if `index.json` is not a regular file or if
+/// `pub-data.json` exists as anything other than a regular file, without
+/// following symlinks.
 Future<PubDartdocData> generateAndSavePubDataJson(
   String dartdocOutputDir,
 ) async {
-  final content = await File(
-    p.join(dartdocOutputDir, 'index.json'),
-  ).readAsString();
+  final content = await readRegularFile(p.join(dartdocOutputDir, 'index.json'));
   final index = DartdocIndex.parseJsonText(content);
   final data = dataFromDartdocIndex(index);
-  await File(
+  await writeRegularFile(
     p.join(dartdocOutputDir, 'pub-data.json'),
-  ).writeAsString(json.encode(data.toJson()));
+    json.encode(data.toJson()),
+  );
   return data;
 }
 

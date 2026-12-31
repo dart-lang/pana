@@ -87,13 +87,17 @@ dartdoc:
     );
 
     test(
-      'replaces symlink to existing file without modifying target',
+      'replaces symlink to existing file without reading or modifying target',
       () async {
         await withTempDir((dir) async {
           final outsideDir = await Directory.systemTemp.createTemp('outside_');
           try {
+            const outsideContent = '''
+dartdoc:
+  include: ['lib/outside.dart']
+''';
             final outsideTarget = File(p.join(outsideDir.path, 'target.yaml'));
-            await outsideTarget.writeAsString('original: content\n');
+            await outsideTarget.writeAsString(outsideContent);
 
             final symlink = Link(p.join(dir, 'dartdoc_options.yaml'));
             await symlink.create(outsideTarget.path);
@@ -101,19 +105,64 @@ dartdoc:
             await normalizeDartdocOptionsYaml(dir);
 
             // Target file outside should be unchanged.
-            expect(await outsideTarget.readAsString(), 'original: content\n');
+            expect(await outsideTarget.readAsString(), outsideContent);
 
-            // Options file in package dir should now be a regular file.
+            // Options file in package dir should be a regular file with default
+            // options rather than values read through the symlink.
             final optionsFile = File(p.join(dir, 'dartdoc_options.yaml'));
             expect(
               await FileSystemEntity.type(optionsFile.path, followLinks: false),
               FileSystemEntityType.file,
             );
+            final content =
+                json.decode(await optionsFile.readAsString())
+                    as Map<String, dynamic>;
+            expect(content, {
+              'dartdoc': {'showUndocumentedCategories': true},
+            });
           } finally {
             await outsideDir.delete(recursive: true);
           }
         });
       },
     );
+
+    test('replaces regular file with invalid UTF-8 using defaults', () async {
+      await withTempDir((dir) async {
+        final file = File(p.join(dir, 'dartdoc_options.yaml'));
+        await file.writeAsBytes([0xff, 0xfe, 0x00]);
+
+        await normalizeDartdocOptionsYaml(dir);
+
+        final content =
+            json.decode(await file.readAsString()) as Map<String, dynamic>;
+        expect(content, {
+          'dartdoc': {'showUndocumentedCategories': true},
+        });
+      });
+    });
+
+    test('rejects directory at dartdoc_options.yaml', () async {
+      await withTempDir((dir) async {
+        await Directory(p.join(dir, 'dartdoc_options.yaml')).create();
+        await expectLater(
+          normalizeDartdocOptionsYaml(dir),
+          throwsA(isA<FileSystemException>()),
+        );
+      });
+    });
+
+    test('rejects FIFO at dartdoc_options.yaml without blocking', () async {
+      await withTempDir((dir) async {
+        final fifoPath = p.join(dir, 'dartdoc_options.yaml');
+        final result = await Process.run('mkfifo', [fifoPath]);
+        expect(result.exitCode, 0);
+
+        await expectLater(
+          normalizeDartdocOptionsYaml(dir),
+          throwsA(isA<FileSystemException>()),
+        );
+      });
+    }, testOn: '!windows');
   });
 }

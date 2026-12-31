@@ -141,7 +141,11 @@ class ToolEnvironment {
     /// which will be used to prepend subprocess calls.
     String? sandboxRunner,
   }) async {
-    dartSdkConfig ??= SdkConfig(rootPath: cli.sdkPath);
+    dartSdkConfig = SdkConfig(
+      rootPath: dartSdkConfig?.rootPath ?? cli.sdkPath,
+      configHomePath: dartSdkConfig?.configHomePath,
+      environment: dartSdkConfig?.environment ?? const <String, String>{},
+    );
     flutterSdkConfig ??= SdkConfig();
     final resolvedPubCache = await _resolve(pubCacheDir);
 
@@ -223,7 +227,7 @@ class ToolEnvironment {
       }
       final subdir = Directory(
         downloadDir,
-      ).listSync().whereType<Directory>().single;
+      ).listSync(followLinks: false).whereType<Directory>().single;
       await subdir.rename(targetDir.path);
     });
   }
@@ -232,37 +236,36 @@ class ToolEnvironment {
     String packageDir,
     Future<T> Function() fn,
   ) async {
-    final analysisOptionsFile = File(
-      p.join(packageDir, 'analysis_options.yaml'),
-    );
-    final isLink =
-        await FileSystemEntity.type(
-          analysisOptionsFile.path,
-          followLinks: false,
-        ) ==
-        FileSystemEntityType.link;
-    String? originalOptions;
-    if (!isLink && await analysisOptionsFile.exists()) {
-      originalOptions = await analysisOptionsFile.readAsString();
-    }
+    final optionsPath = p.join(packageDir, 'analysis_options.yaml');
+    final originalOptions = await readRegularFileOrNull(optionsPath);
     final rawOptionsContent = await getDefaultAnalysisOptionsYaml();
     final customOptionsContent = updatePassthroughOptions(
       original: originalOptions,
       custom: rawOptionsContent,
     );
-    if (isLink) {
-      await Link(analysisOptionsFile.path).delete();
-    }
+    var completed = false;
     try {
-      await analysisOptionsFile.writeAsString(customOptionsContent);
-      return await fn();
+      await writeRegularFile(
+        optionsPath,
+        customOptionsContent,
+        replaceLink: true,
+      );
+      final result = await fn();
+      completed = true;
+      return result;
     } finally {
-      if (originalOptions == null) {
-        if (await analysisOptionsFile.exists()) {
-          await analysisOptionsFile.delete();
+      try {
+        if (originalOptions == null) {
+          await deleteFileOrLink(optionsPath);
+        } else {
+          await writeRegularFile(
+            optionsPath,
+            originalOptions,
+            replaceLink: true,
+          );
         }
-      } else {
-        await analysisOptionsFile.writeAsString(originalOptions);
+      } on FileSystemException {
+        if (completed) rethrow;
       }
     }
   }
@@ -352,19 +355,21 @@ class ToolEnvironment {
         'format',
         '--output=none',
         '--set-exit-if-changed',
+        '.',
       ];
-      params.add(packageDir);
 
       final result = await _sandboxRunner.runSandboxed(
         [..._dartSdk.dartCmd, ...params],
+        workingDirectory: packageDir,
         environment: _dartSdk.environment,
         timeout: _dartFormatTimeout,
       );
-      if (result.exitCode == 0) {
+      final output = result.asJoinedOutput;
+      if (result.exitCode == 0 &&
+          !output.contains('No file or directory found')) {
         return [];
       }
 
-      final output = result.asJoinedOutput;
       return parseDartFormatOutput(
         packageDir: packageDir,
         exitCode: result.exitCode,
@@ -491,9 +496,11 @@ class ToolEnvironment {
         );
       } else {
         final outdated = Outdated.fromJson(result.parseJson());
-        final lockFile = File(p.join(packageDir, 'pubspec.lock'));
         final lockContent =
-            yamlToJson(await lockFile.readAsString()) ?? const {};
+            yamlToJson(
+              await readRegularFile(p.join(packageDir, 'pubspec.lock')),
+            ) ??
+            const {};
         final lockPackages = lockContent['packages'];
         if (lockPackages is! Map<String, dynamic>) {
           throw ToolException(
@@ -612,23 +619,30 @@ class ToolEnvironment {
       stripAllDevDependencies: stripAllDevDependencies,
     );
 
-    // Create a backup of the pubspec_overrides.yaml file.
-    final pubspecOverridesFile = File(
-      p.join(packageDir, 'pubspec_overrides.yaml'),
+    // Create a backup of the pubspec_overrides.yaml entry without following
+    // symlinks so dangling links are also moved aside and restored.
+    final pubspecOverridesPath = p.join(packageDir, 'pubspec_overrides.yaml');
+    final pubspecOverridesType = await FileSystemEntity.type(
+      pubspecOverridesPath,
+      followLinks: false,
     );
-    File? pubspecOverridesBackup;
-    if (await pubspecOverridesFile.exists()) {
-      final path = p.join(
-        packageDir,
-        'pana-${now.millisecondsSinceEpoch}-pubspec_overrides.yaml',
-      );
-      pubspecOverridesBackup = await pubspecOverridesFile.rename(path);
-    }
-
+    FileSystemEntity? pubspecOverridesBackup;
     try {
+      if (pubspecOverridesType != FileSystemEntityType.notFound) {
+        final backupPath = p.join(
+          packageDir,
+          'pana-${now.millisecondsSinceEpoch}-pubspec_overrides.yaml',
+        );
+        final entity = switch (pubspecOverridesType) {
+          FileSystemEntityType.link => Link(pubspecOverridesPath),
+          FileSystemEntityType.directory => Directory(pubspecOverridesPath),
+          _ => File(pubspecOverridesPath),
+        };
+        pubspecOverridesBackup = await entity.rename(backupPath);
+      }
       return await fn();
     } finally {
-      await pubspecOverridesBackup?.rename(pubspecOverridesFile.path);
+      await pubspecOverridesBackup?.rename(pubspecOverridesPath);
       await pubspecBackup.rename(p.join(packageDir, 'pubspec.yaml'));
     }
   }
@@ -653,7 +667,7 @@ class ToolEnvironment {
     );
 
     final pubspec = File(p.join(packageDir, 'pubspec.yaml'));
-    final original = await pubspec.readAsString();
+    final original = await readRegularFile(pubspec.path);
     final parsed = yamlToJson(original) ?? <String, dynamic>{};
     final oldDevDependencies = parsed.remove('dev_dependencies');
     if (!stripAllDevDependencies &&
@@ -682,7 +696,7 @@ class ToolEnvironment {
     parsed.remove('resolution');
 
     await pubspec.rename(backup.path);
-    await pubspec.writeAsString(json.encode(parsed));
+    await writeRegularFile(pubspec.path, json.encode(parsed));
 
     return backup;
   }
