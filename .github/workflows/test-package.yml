@@ -25,7 +25,7 @@ jobs:
         sdk: [3.12.0]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91
         with:
           sdk: ${{ matrix.sdk }}
       - id: install
@@ -53,11 +53,11 @@ jobs:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91
         with:
           sdk: ${{ matrix.sdk }}
       - name: Setup Flutter SDK
-        uses: flutter-actions/setup-flutter@adb607ae976a9e00473569facfc69813c637a060 # v4.3
+        uses: flutter-actions/setup-flutter@ce48b5950bc4bcf301454b20d84f1d59f69fc5a8 # v5.1
         with:
           channel: stable
           version: ${{ matrix.flutter }}
@@ -81,10 +81,10 @@ jobs:
       fail-fast: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91
         with:
           channel: beta
-      - uses: flutter-actions/setup-flutter@adb607ae976a9e00473569facfc69813c637a060 # v4.3
+      - uses: flutter-actions/setup-flutter@ce48b5950bc4bcf301454b20d84f1d59f69fc5a8 # v5.1
         with:
           channel: beta
           version: latest
