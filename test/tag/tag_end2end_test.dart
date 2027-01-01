@@ -4,6 +4,7 @@
 
 import 'dart:convert';
 
+import 'package:pana/src/tag/pana_tags.dart';
 import 'package:pana/src/tag/tagger.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -638,6 +639,430 @@ name: my_package
       );
       _expectTagging(tagger.runtimeTags, tags: isEmpty);
       _expectTagging(tagger.flutterPluginTags, tags: {'is:plugin'});
+    });
+  });
+
+  group('out-of-tree platforms', () {
+    test('PanaTags.platform formats tag', () {
+      expect(PanaTags.platform('steamos'), 'platform:steamos');
+    });
+
+    test('top-level platforms with out-of-tree platform only', () async {
+      final descriptor = d.dir('cache', [
+        packageWithPathDeps(
+          'my_package',
+          pubspecExtras: {
+            'platforms': {'steamos': null},
+          },
+        ),
+      ]);
+      await descriptor.create();
+      final tagger = Tagger(p.join(descriptor.io.path, 'my_package'));
+      _expectTagging(
+        tagger.platformTags,
+        tags: {'platform:steamos'},
+        explanations: allOf(
+          hasLength(6),
+          everyElement(
+            _explanation(
+              explanation: contains(
+                'that declares support for platforms: `steamos`.',
+              ),
+            ),
+          ),
+        ),
+      );
+    });
+
+    test('top-level platforms with mixed in-tree and out-of-tree', () async {
+      final descriptor = d.dir('cache', [
+        packageWithPathDeps(
+          'my_package',
+          pubspecExtras: {
+            'platforms': {'android': null, 'steamos': null, 'my_os_2': null},
+          },
+        ),
+      ]);
+      await descriptor.create();
+      final tagger = Tagger(p.join(descriptor.io.path, 'my_package'));
+      _expectTagging(
+        tagger.platformTags,
+        tags: {'platform:android', 'platform:steamos', 'platform:my_os_2'},
+        explanations: allOf(
+          hasLength(5),
+          everyElement(
+            _explanation(
+              explanation: contains(
+                'that declares support for platforms: `Android`, `steamos`, `my_os_2`.',
+              ),
+            ),
+          ),
+        ),
+      );
+    });
+
+    test(
+      'flutter.plugin.platforms with out-of-tree platforms and custom fields',
+      () async {
+        final descriptor = d.dir('cache', [
+          packageWithPathDeps(
+            'my_package',
+            pubspecExtras: {
+              'environment': {'flutter': '>=3.0.0'},
+              'flutter': {
+                'plugin': {
+                  'implements': 'url_launcher',
+                  'platforms': {
+                    'steamos': {
+                      'pluginClass': 'UrlLauncherPlugin',
+                      'steamosCustom': 'hello',
+                    },
+                    'tizen': {'tizenOnlyField': 42},
+                    'watchos': {
+                      'ffiPlugin': true,
+                      'ffiSymbols': ['launch'],
+                      'dartPluginClass': 'UrlLauncherWatchos',
+                    },
+                  },
+                },
+              },
+            },
+          ),
+        ]);
+        await descriptor.create();
+        final tagger = Tagger(p.join(descriptor.io.path, 'my_package'));
+        _expectTagging(
+          tagger.platformTags,
+          tags: {'platform:steamos', 'platform:tizen', 'platform:watchos'},
+          explanations: allOf(
+            hasLength(6),
+            everyElement(
+              _explanation(
+                explanation: contains(
+                  'that declares support for platforms: `steamos`, `tizen`, `watchos`.',
+                ),
+              ),
+            ),
+          ),
+        );
+        _expectTagging(tagger.flutterPluginTags, tags: {'is:plugin'});
+      },
+    );
+
+    test(
+      'flutter.plugin.platforms with mixed in-tree and out-of-tree',
+      () async {
+        final descriptor = d.dir('cache', [
+          packageWithPathDeps(
+            'my_package',
+            pubspecExtras: {
+              'environment': {'flutter': '>=3.0.0'},
+              'flutter': {
+                'plugin': {
+                  'platforms': {
+                    'android': {'default_package': 'my_package_android'},
+                    'steamos': {'default_package': 'my_package_steamos'},
+                  },
+                },
+              },
+            },
+          ),
+        ]);
+        await descriptor.create();
+        final tagger = Tagger(p.join(descriptor.io.path, 'my_package'));
+        _expectTagging(
+          tagger.platformTags,
+          tags: {'platform:android', 'platform:steamos'},
+        );
+      },
+    );
+
+    test('no dart files with out-of-tree Flutter plugin platform', () async {
+      final descriptor = d.dir('cache', [
+        packageWithPathDeps(
+          'my_package',
+          lib: [d.file('asset.json', '{"status": "ok"}')],
+          pubspecExtras: {
+            'environment': {'flutter': '>=3.0.0'},
+            'flutter': {
+              'plugin': {
+                'platforms': {
+                  'steamos': {'pluginClass': 'MyPlugin'},
+                },
+              },
+            },
+          },
+        ),
+      ]);
+      await descriptor.create();
+      final tagger = Tagger(p.join(descriptor.io.path, 'my_package'));
+      _expectTagging(
+        tagger.platformTags,
+        tags: {'platform:steamos'},
+        explanations: allOf(
+          hasLength(6),
+          everyElement(
+            _explanation(
+              explanation: contains(
+                'that declares support for platforms: `steamos`.',
+              ),
+            ),
+          ),
+        ),
+      );
+      _expectTagging(tagger.flutterPluginTags, tags: {'is:plugin'});
+    });
+
+    test(
+      'top-level platforms takes precedence over flutter.plugin.platforms',
+      () async {
+        final descriptor = d.dir('cache', [
+          packageWithPathDeps(
+            'narrow_to_in_tree',
+            pubspecExtras: {
+              'platforms': {'android': null},
+              'flutter': {
+                'plugin': {
+                  'platforms': {
+                    'android': {'pluginClass': 'MyPlugin'},
+                    'steamos': {'pluginClass': 'MyPlugin'},
+                  },
+                },
+              },
+            },
+          ),
+          packageWithPathDeps(
+            'override_to_oot',
+            pubspecExtras: {
+              'platforms': {'steamos': null},
+              'flutter': {
+                'plugin': {
+                  'platforms': {
+                    'android': {'pluginClass': 'MyPlugin'},
+                  },
+                },
+              },
+            },
+          ),
+        ]);
+        await descriptor.create();
+
+        final narrowTagger = Tagger(
+          p.join(descriptor.io.path, 'narrow_to_in_tree'),
+        );
+        _expectTagging(narrowTagger.platformTags, tags: {'platform:android'});
+
+        final overrideTagger = Tagger(
+          p.join(descriptor.io.path, 'override_to_oot'),
+        );
+        _expectTagging(overrideTagger.platformTags, tags: {'platform:steamos'});
+      },
+    );
+
+    test('malformed platform keys are ignored', () async {
+      final descriptor = d.dir('cache', [
+        d.dir('my_package', [
+          d.dir('lib', [d.file('my_package.dart', 'int f() => 1;')]),
+          d.dir('.dart_tool', [
+            d.file(
+              'package_config.json',
+              json.encode({
+                'configVersion': 2,
+                'packages': [
+                  {
+                    'name': 'my_package',
+                    'rootUri': '..',
+                    'packageUri': 'lib/',
+                    'languageVersion': '3.0',
+                  },
+                ],
+              }),
+            ),
+          ]),
+          d.file('pubspec.yaml', '''
+name: my_package
+flutter:
+  plugin:
+    platforms:
+      steamos:
+        pluginClass: Good
+      SteamOS:
+        pluginClass: BadUpper
+      Android:
+        pluginClass: BadInTreeUpper
+      my-os:
+        pluginClass: BadHyphen
+      foo-:
+        pluginClass: BadTrailingHyphen
+      2os:
+        pluginClass: BadLeadingDigit
+      -foo:
+        pluginClass: BadLeadingHyphen
+      _bar:
+        pluginClass: BadLeadingUnderscore
+      foo.bar:
+        pluginClass: BadDot
+      "":
+        pluginClass: BadEmpty
+      123:
+        pluginClass: BadNonString
+      true:
+        pluginClass: BadBoolKey
+'''),
+        ]),
+        packageWithPathDeps(
+          'top_level_malformed',
+          pubspecExtras: {
+            'platforms': {
+              'steamos': null,
+              'SteamOS': null,
+              'my-os': null,
+              'foo-': null,
+              '2os': null,
+              '-foo': null,
+              '_bar': null,
+              'foo.bar': null,
+              '': null,
+            },
+          },
+        ),
+      ]);
+      await descriptor.create();
+
+      final pluginTagger = Tagger(p.join(descriptor.io.path, 'my_package'));
+      _expectTagging(pluginTagger.platformTags, tags: {'platform:steamos'});
+
+      final topLevelTagger = Tagger(
+        p.join(descriptor.io.path, 'top_level_malformed'),
+      );
+      _expectTagging(topLevelTagger.platformTags, tags: {'platform:steamos'});
+    });
+
+    test(
+      'non-map and empty-map values under flutter.plugin.platforms are ignored for out-of-tree keys',
+      () async {
+        final descriptor = d.dir('cache', [
+          packageWithPathDeps(
+            'my_package',
+            pubspecExtras: {
+              'flutter': {
+                'plugin': {
+                  'platforms': {
+                    'implements': 'maplibre',
+                    'steamos': null,
+                    'empty_os': <String, Object>{},
+                    'web': {'pluginClass': 'MyWebPlugin'},
+                  },
+                },
+              },
+            },
+          ),
+        ]);
+        await descriptor.create();
+        final tagger = Tagger(p.join(descriptor.io.path, 'my_package'));
+        _expectTagging(
+          tagger.platformTags,
+          tags: {'platform:web'},
+          explanations: allOf(
+            hasLength(5),
+            everyElement(
+              _explanation(
+                explanation: contains(
+                  'that declares support for platforms: `Web`.',
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+
+    test('asset platform filters do not affect platform tags', () async {
+      final descriptor = d.dir('cache', [
+        packageWithPathDeps(
+          'my_package',
+          pubspecExtras: {
+            'flutter': {
+              'assets': [
+                {
+                  'path': 'assets/icons/',
+                  'platforms': ['android', 'steamos'],
+                },
+              ],
+              'shaders': [
+                {
+                  'path': 'shaders/blur.frag',
+                  'platforms': ['tizen'],
+                },
+              ],
+              'deferred-components': [
+                {
+                  'name': 'gallery',
+                  'assets': [
+                    {
+                      'path': 'assets/gallery/',
+                      'platforms': ['webos'],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ),
+      ]);
+      await descriptor.create();
+      final tagger = Tagger(p.join(descriptor.io.path, 'my_package'));
+      _expectTagging(
+        tagger.platformTags,
+        tags: {
+          'platform:android',
+          'platform:ios',
+          'platform:windows',
+          'platform:linux',
+          'platform:macos',
+          'platform:web',
+        },
+        explanations: isEmpty,
+      );
+      _expectTagging(tagger.flutterPluginTags, tags: isEmpty);
+    });
+
+    test('dependency declaring only out-of-tree platform explains it', () async {
+      final descriptor = d.dir('cache', [
+        packageWithPathDeps(
+          'my_package',
+          dependencies: ['steamos_dep'],
+          lib: [
+            d.file('my_package.dart', '''
+import 'package:steamos_dep/steamos_dep.dart';
+int f() => g();
+'''),
+          ],
+        ),
+        packageWithPathDeps(
+          'steamos_dep',
+          lib: [d.file('steamos_dep.dart', 'int g() => 1;')],
+          pubspecExtras: {
+            'platforms': {'steamos': null},
+          },
+        ),
+      ]);
+      await descriptor.create();
+      final tagger = Tagger(p.join(descriptor.io.path, 'my_package'));
+      _expectTagging(
+        tagger.platformTags,
+        tags: isEmpty,
+        explanations: allOf(
+          hasLength(6),
+          everyElement(
+            _explanation(
+              explanation: contains(
+                '* `package:steamos_dep/steamos_dep.dart` that declares support for platforms: `steamos`.',
+              ),
+            ),
+          ),
+        ),
+      );
     });
   });
 

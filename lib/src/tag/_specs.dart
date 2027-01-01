@@ -160,6 +160,18 @@ class Platform {
     web,
   ];
 
+  /// Map from lowercase platform key to recognized [Platform].
+  static final Map<String, Platform> recognizedPlatformsByKey = {
+    for (final platform in recognizedPlatforms)
+      platform.name.toLowerCase(): platform,
+  };
+
+  static final RegExp _validPlatformKeyRegExp = RegExp(r'^[a-z][a-z0-9_]*$');
+
+  /// Whether [key] is a valid platform key (`^[a-z][a-z0-9_]*$`).
+  static bool isValidPlatformKey(String key) =>
+      _validPlatformKeyRegExp.hasMatch(key);
+
   /// Platforms that binary-only packages will be assigned to.
   static final binaryOnlyAssignedPlatforms = [linux, macos, windows];
   // Platforms that binary-only packages will NOT be assigned to.

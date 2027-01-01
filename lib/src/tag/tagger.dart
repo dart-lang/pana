@@ -69,6 +69,9 @@
 /// * platform:web
 /// * platform:windows
 ///
+/// A package may also be tagged with `platform:<key>` for any valid
+/// out-of-tree platform declared in `platforms` or `flutter.plugin.platforms`.
+///
 /// A package has the same platform tags as the primary library.
 library;
 
@@ -272,6 +275,21 @@ class Tagger {
     final result = TaggingResult.merge(platformResults);
     tags.addAll(result.tags);
     explanations.addAll(result.explanations);
+
+    try {
+      final declaredPlatforms = _declaredPlatformDetector.declaredPlatforms(
+        packageName,
+      );
+      if (declaredPlatforms != null) {
+        for (final platform in declaredPlatforms.outOfTree) {
+          tags.add(PanaTags.platform(platform));
+        }
+      }
+    } on TagException catch (e) {
+      explanations.add(
+        Explanation('Tag detection failed.', e.message, tag: null),
+      );
+    }
   }
 
   TaggingResult _checkRuntime(

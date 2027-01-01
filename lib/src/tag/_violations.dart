@@ -106,57 +106,99 @@ PathFinder<Uri> runtimeViolationFinder(
   });
 }
 
+/// Platforms explicitly declared by a package in its `pubspec.yaml`.
+final class DeclaredPlatforms {
+  /// Recognized (in-tree) platforms declared by the package, in
+  /// [Platform.recognizedPlatforms] order.
+  final Set<Platform> recognized;
+
+  /// Valid out-of-tree platform keys declared by the package.
+  final Set<String> outOfTree;
+
+  DeclaredPlatforms({
+    required Set<Platform> recognized,
+    required Set<String> outOfTree,
+  }) : recognized = Set.unmodifiable(recognized),
+       outOfTree = Set.unmodifiable(outOfTree);
+
+  /// Whether the recognized [platform] is declared.
+  bool contains(Platform platform) => recognized.contains(platform);
+
+  /// Display names for all declared platforms: recognized platforms use their
+  /// display name (e.g. `Android`, `iOS`), followed by out-of-tree keys.
+  Iterable<String> get displayNames => [
+    ...recognized.map((p) => p.name),
+    ...outOfTree,
+  ];
+}
+
 class DeclaredPlatformDetector {
   final PubspecCache _pubspecCache;
-  final _declaredPlatformCache = <String, Set<Platform>?>{};
+  final _declaredPlatformCache = <String, DeclaredPlatforms?>{};
 
   DeclaredPlatformDetector(this._pubspecCache);
 
   bool hasDeclaredPlatforms(Uri uri) =>
       uri.scheme != 'package' ||
-      _declaredPlatforms(_pubspecCache.packageName(uri)) != null;
+      declaredPlatforms(_pubspecCache.packageName(uri)) != null;
 
-  /// Returns the declared platforms if [packageName] has a top-level platform
-  /// tag or is a Flutter plugin with declared platforms and `null` otherwise.
-  Set<Platform>? _declaredPlatforms(String packageName) {
+  /// Returns the declared platforms if [packageName] has a top-level
+  /// `platforms` section or is a Flutter plugin, and `null` otherwise.
+  DeclaredPlatforms? declaredPlatforms(String packageName) {
     return _declaredPlatformCache.putIfAbsent(packageName, () {
       final fields = _pubspecCache.pubspecOfPackage(packageName).toJson();
       if (fields['platforms'] is Map) {
-        final result = <Platform>{};
-
-        final declaredPlatforms = fields['platforms'] as Map;
-        for (final platform in Platform.recognizedPlatforms) {
-          if (declaredPlatforms.containsKey(platform.name.toLowerCase())) {
-            result.add(platform);
-          }
-        }
-        return result;
+        return _extractDeclaredPlatforms(fields['platforms'] as Map);
       } else if (fields['flutter'] is Map &&
           fields['flutter']['plugin'] is Map) {
-        final result = <Platform>{};
-
         final pluginMap = fields['flutter']['plugin'] as Map;
-        final declaredPlatforms = pluginMap['platforms'];
-        if (declaredPlatforms is Map) {
-          for (final platform in Platform.recognizedPlatforms) {
-            if (declaredPlatforms.containsKey(platform.name.toLowerCase())) {
-              result.add(platform);
-            }
-          }
+        final declared = pluginMap['platforms'];
+        if (declared is Map) {
+          return _extractDeclaredPlatforms(
+            declared,
+            requireNonEmptyMapForOutOfTree: true,
+          );
         } else {
           // Legacy style plugin:
+          final recognized = <Platform>{};
           if (pluginMap['pluginClass'] is String ||
               pluginMap['androidPackage'] is String ||
               pluginMap['iosPrefix'] is String) {
-            result.add(Platform.android);
-            result.add(Platform.ios);
+            recognized.add(Platform.android);
+            recognized.add(Platform.ios);
           }
+          return DeclaredPlatforms(recognized: recognized, outOfTree: const {});
         }
-        return result;
       } else {
         return null;
       }
     });
+  }
+
+  static DeclaredPlatforms _extractDeclaredPlatforms(
+    Map declaredPlatforms, {
+    bool requireNonEmptyMapForOutOfTree = false,
+  }) {
+    final recognized = <Platform>{};
+    for (final platform in Platform.recognizedPlatforms) {
+      if (declaredPlatforms.containsKey(platform.name.toLowerCase())) {
+        recognized.add(platform);
+      }
+    }
+
+    final outOfTree = <String>{};
+    for (final entry in declaredPlatforms.entries) {
+      final key = entry.key;
+      if (key is! String || !Platform.isValidPlatformKey(key)) continue;
+      if (Platform.recognizedPlatformsByKey.containsKey(key)) continue;
+      if (requireNonEmptyMapForOutOfTree) {
+        final value = entry.value;
+        if (value is! Map || value.isEmpty) continue;
+      }
+      outOfTree.add(key);
+    }
+
+    return DeclaredPlatforms(recognized: recognized, outOfTree: outOfTree);
   }
 }
 
@@ -176,13 +218,13 @@ class PlatformViolationFinder {
   ) : _packageDeclaredFinder = PathFinder(PackageGraph(pubspecCache), (
         package,
       ) {
-        final detectedPlatforms = platformDetector._declaredPlatforms(package);
+        final detectedPlatforms = platformDetector.declaredPlatforms(package);
         if (detectedPlatforms != null &&
             !detectedPlatforms.contains(platform)) {
           return (path) => Explanation(
             'Package does not support platform `${platform.name}`.',
             'Because:\n${PackageGraph.formatPath(path)} that declares support for '
-                'platforms: ${detectedPlatforms.map((e) => '`${e.name}`').join(', ')}.',
+                'platforms: ${detectedPlatforms.displayNames.map((e) => '`$e`').join(', ')}.',
             tag: platform.tag,
           );
         }
@@ -190,7 +232,7 @@ class PlatformViolationFinder {
       }),
       _libraryDeclaredFinder = PathFinder(libraryGraph, (uri) {
         if (uri.scheme == 'package') {
-          final detectedPlatforms = platformDetector._declaredPlatforms(
+          final detectedPlatforms = platformDetector.declaredPlatforms(
             pubspecCache.packageName(uri),
           );
           if (detectedPlatforms != null &&
@@ -198,7 +240,7 @@ class PlatformViolationFinder {
             return (path) => Explanation(
               'Package does not support platform `${platform.name}`.',
               'Because:\n${LibraryGraph.formatPath(path)} that declares support for '
-                  'platforms: ${detectedPlatforms.map((e) => '`${e.name}`').join(', ')}.',
+                  'platforms: ${detectedPlatforms.displayNames.map((e) => '`$e`').join(', ')}.',
               tag: platform.tag,
             );
           }

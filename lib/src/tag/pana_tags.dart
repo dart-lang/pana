@@ -27,6 +27,9 @@ abstract class PanaTags {
   static const platformWeb = 'platform:web';
   static const platformWindows = 'platform:windows';
 
+  /// Returns the `platform` tag for [platform].
+  static String platform(String platform) => 'platform:$platform';
+
   // license tags
   static const licenceFsfLibre = 'license:fsf-libre';
   static const licenseOsiApproved = 'license:osi-approved';
