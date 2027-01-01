@@ -53,8 +53,17 @@ Future<ReportSection> multiPlatform(PackageContext context) async {
                     e.tag == PanaTags.sdkDart,
               );
 
+    // Get Native AOT (dart:mirrors) information before filtering explanations.
+    final hasNativeJit = tags.contains(PanaTags.runtimeNativeJit);
+    final hasNativeAot = tags.contains(PanaTags.runtimeNativeAot);
+    final isNativeJitOnly = hasNativeJit && !hasNativeAot;
+    final nativeAotExplanations = isNativeJitOnly
+        ? explanations.where((e) => e.tag == PanaTags.runtimeNativeAot).toList()
+        : const <Explanation>[];
+
     if (!flutterPackage) {
-      // We don't want the native-aot runtime to be explained here.
+      // Omit native-aot from generic platform/trust explanations; JIT-only
+      // packages surface nativeAotExplanations separately below.
       explanations.removeWhere(
         (explanation) => explanation.tag == Runtime.nativeAot.tag,
       );
@@ -165,9 +174,23 @@ Future<ReportSection> multiPlatform(PackageContext context) async {
           ),
         ],
       ],
+      // Native AOT (dart:mirrors)
+      if (isNativeJitOnly && officialTags.isNotEmpty) ...[
+        if (nativeAotExplanations.isNotEmpty) ...[
+          RawParagraph('\nNative AOT compatibility:'),
+          ...nativeAotExplanations.map(explanationToIssue),
+        ],
+        RawParagraph(
+          '\n**Note:** This package is not compatible with native AOT '
+          '(for example due to `dart:mirrors`), resulting in a partial score. '
+          'Dart 4.0 removes `dart:mirrors`. '
+          'See https://dart.dev/resources/dart-4-migration#dart-mirrors and '
+          'https://github.com/dart-lang/sdk/issues/44489 for details.',
+        ),
+      ],
     ];
 
-    // Determine score based on platforms, WASM, and Swift PM
+    // Determine score based on platforms, WASM, Swift PM, and Native AOT
     final int score;
     final ReportStatus status;
 
@@ -175,8 +198,11 @@ Future<ReportSection> multiPlatform(PackageContext context) async {
       // No platforms supported
       score = 0;
       status = ReportStatus.failed;
-    } else if ((hasWebPlatform && !isWasmReady) || isDarwinLegacyNativeBuild) {
-      // Web platform but not WASM-ready OR iOS/macOS but not Swift PM-ready = partial score
+    } else if ((hasWebPlatform && !isWasmReady) ||
+        isDarwinLegacyNativeBuild ||
+        isNativeJitOnly) {
+      // Web platform but not WASM-ready, iOS/macOS without Swift PM, or
+      // native JIT-only (not AOT-compatible) = partial score
       score = 10;
       status = ReportStatus.partial;
     } else {

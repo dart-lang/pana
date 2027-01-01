@@ -5,6 +5,7 @@
 import 'package:pana/pana.dart';
 import 'package:pana/src/package_context.dart';
 import 'package:pana/src/report/multi_platform.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:test_descriptor/test_descriptor.dart' as d;
 
@@ -106,5 +107,177 @@ void main() {
       );
       expect(reportSection.summary, contains('Built-in Kotlin-ready'));
     });
+  });
+
+  group('Native AOT (dart:mirrors) detection in report', () {
+    test(
+      'Partial score and explanation for direct dart:mirrors import',
+      () async {
+        final descriptor = d.dir('cache', [
+          packageWithPathDeps(
+            'my_package',
+            sdkConstraint: '^3.0.0',
+            lib: [
+              d.file('my_package.dart', '''
+import 'dart:mirrors';
+
+Object system() => currentMirrorSystem();
+'''),
+            ],
+          ),
+        ]);
+        await descriptor.create();
+
+        final reportSection = await multiPlatform(
+          PackageContext(
+            sharedContext: SharedAnalysisContext(
+              toolEnvironment: await ToolEnvironment.create(),
+            ),
+            packageDir: p.join(descriptor.io.path, 'my_package'),
+          ),
+        );
+
+        expect(reportSection.grantedPoints, 10);
+        expect(reportSection.status, ReportStatus.partial);
+        expect(reportSection.summary, contains('Native AOT compatibility:'));
+        expect(
+          reportSection.summary,
+          contains('Package not compatible with runtime native-aot'),
+        );
+        expect(reportSection.summary, contains('* `dart:mirrors`'));
+        expect(
+          reportSection.summary,
+          contains('https://dart.dev/resources/dart-4-migration#dart-mirrors'),
+        );
+        expect(
+          reportSection.summary,
+          contains('https://github.com/dart-lang/sdk/issues/44489'),
+        );
+      },
+    );
+
+    test(
+      'Partial score and transitive import chain for indirect dart:mirrors',
+      () async {
+        final descriptor = d.dir('cache', [
+          packageWithPathDeps(
+            'mirror_dep',
+            sdkConstraint: '^3.0.0',
+            lib: [
+              d.file('mirror_dep.dart', '''
+import 'dart:mirrors';
+
+Object system() => currentMirrorSystem();
+'''),
+            ],
+          ),
+          packageWithPathDeps(
+            'my_package',
+            sdkConstraint: '^3.0.0',
+            dependencies: ['mirror_dep'],
+            lib: [
+              d.file('my_package.dart', '''
+import 'package:mirror_dep/mirror_dep.dart';
+
+Object run() => system();
+'''),
+            ],
+          ),
+        ]);
+        await descriptor.create();
+
+        final reportSection = await multiPlatform(
+          PackageContext(
+            sharedContext: SharedAnalysisContext(
+              toolEnvironment: await ToolEnvironment.create(),
+            ),
+            packageDir: p.join(descriptor.io.path, 'my_package'),
+          ),
+        );
+
+        expect(reportSection.grantedPoints, 10);
+        expect(reportSection.status, ReportStatus.partial);
+        expect(
+          reportSection.summary,
+          contains('`package:mirror_dep/mirror_dep.dart`'),
+        );
+        expect(reportSection.summary, contains('* `dart:mirrors`'));
+      },
+    );
+
+    test(
+      'Full score and no mirrors warning for AOT-compatible package',
+      () async {
+        final descriptor = d.dir('cache', [
+          packageWithPathDeps(
+            'my_package',
+            sdkConstraint: '^3.0.0',
+            lib: [
+              d.file('my_package.dart', '''
+import 'dart:io';
+
+bool get isLinux => Platform.isLinux;
+'''),
+            ],
+          ),
+        ]);
+        await descriptor.create();
+
+        final reportSection = await multiPlatform(
+          PackageContext(
+            sharedContext: SharedAnalysisContext(
+              toolEnvironment: await ToolEnvironment.create(),
+            ),
+            packageDir: p.join(descriptor.io.path, 'my_package'),
+          ),
+        );
+
+        expect(reportSection.grantedPoints, 20);
+        expect(reportSection.status, ReportStatus.passed);
+        expect(
+          reportSection.summary,
+          isNot(contains('Native AOT compatibility:')),
+        );
+        expect(reportSection.summary, isNot(contains('dart:mirrors')));
+      },
+    );
+
+    test(
+      'Full score and no mirrors warning for web-only WASM package',
+      () async {
+        final descriptor = d.dir('cache', [
+          packageWithPathDeps(
+            'my_package',
+            sdkConstraint: '^3.3.0',
+            lib: [
+              d.file('my_package.dart', '''
+import 'dart:js_interop';
+
+@JS()
+external String get greeting;
+'''),
+            ],
+          ),
+        ]);
+        await descriptor.create();
+
+        final reportSection = await multiPlatform(
+          PackageContext(
+            sharedContext: SharedAnalysisContext(
+              toolEnvironment: await ToolEnvironment.create(),
+            ),
+            packageDir: p.join(descriptor.io.path, 'my_package'),
+          ),
+        );
+
+        expect(reportSection.grantedPoints, 20);
+        expect(reportSection.status, ReportStatus.passed);
+        expect(
+          reportSection.summary,
+          isNot(contains('Native AOT compatibility:')),
+        );
+        expect(reportSection.summary, isNot(contains('dart:mirrors')));
+      },
+    );
   });
 }

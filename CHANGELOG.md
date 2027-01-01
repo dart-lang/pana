@@ -1,3 +1,7 @@
+## 0.23.21-wip
+
+- Warn and deduct `10/20` multi-platform points for native JIT-only (`dart:mirrors`) packages ahead of Dart 4.0 (#1662).
+
 ## 0.23.20
 
 - Avoid following symlinks or opening non-regular files when handling dartdoc output and temporary package metadata edits.
