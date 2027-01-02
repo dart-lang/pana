@@ -117,8 +117,19 @@ class GitTool {
   }
 
   /// Initialize a new git repository.
-  Future<void> init() async {
-    await _run(['init']);
+  Future<void> init({String? objectFormat}) async {
+    await _run([
+      'init',
+      if (objectFormat != null) '--object-format=$objectFormat',
+    ]);
+  }
+
+  /// Returns the object format of [url], or `null` when it uses SHA-1.
+  Future<String?> objectFormatForRemote(String url) async {
+    final pr = await _run(['ls-remote', url, 'HEAD']);
+    final hash = pr.stdout.asString.trim().split(RegExp(r'\s+')).first;
+    if (hash.length == 64) return 'sha256';
+    return null;
   }
 
   /// Add a remote to the repository.
