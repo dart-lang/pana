@@ -86,7 +86,8 @@ class GitLocalRepository {
   );
 
   Future<void> _init() async {
-    await _gitTool.init();
+    final objectFormat = await _gitTool.objectFormatForRemote(origin);
+    await _gitTool.init(objectFormat: objectFormat);
     await _gitTool.addRemote('origin', origin);
   }
 
